@@ -50,7 +50,10 @@ def run(port=8080, lan=False):
 
 
 if __name__ == '__main__':
-    parser = argparse.ArgumentParser(description='Run local dev server with clean URLs')
+    parser = argparse.ArgumentParser(
+        description='Run local dev server with clean URLs',
+        allow_abbrev=False,
+    )
     parser.add_argument('--port', '-p', type=int, default=8080, help='Port to bind (default: 8080)')
     parser.add_argument('--lan', action='store_true', help='Listen on all IPv4 interfaces')
     args = parser.parse_args()
