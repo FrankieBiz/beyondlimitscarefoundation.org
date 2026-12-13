@@ -305,8 +305,10 @@ document.addEventListener('DOMContentLoaded', () => {
     const customWrap  = amountGroup.querySelector('[data-donate-custom]');
     const customInput = customWrap && customWrap.querySelector('input');
     const customError = customWrap && customWrap.querySelector('.donate-custom-error');
+    const previousAmount = customWrap && customWrap.querySelector('[data-donate-previous-amount]');
     const baseHref    = donateLink.href;
     const baseLabel   = donateLabel.textContent;
+    let lastValidCustomAmount = null;
 
     const formatUSD = (n) => '$' + (Number.isInteger(n) ? n.toLocaleString('en-US') : n.toFixed(2));
 
@@ -343,13 +345,28 @@ document.addEventListener('DOMContentLoaded', () => {
         const raw = customInput.value.trim();
         amount = raw ? parseAmount(raw) : null;
         invalid = raw !== '' && amount === null;
+        if (!invalid) lastValidCustomAmount = amount;
       } else if (picked) {
         amount = Number(picked.value);
       }
 
       if (customInput) customInput.setAttribute('aria-invalid', String(invalid));
       if (customError) customError.hidden = !invalid;
-      if (!invalid) applyAmount(amount);
+      if (invalid) {
+        if (previousAmount) {
+          previousAmount.textContent = lastValidCustomAmount === null
+            ? ''
+            : ` Last valid amount: ${formatUSD(lastValidCustomAmount)}.`;
+        }
+        donateLink.removeAttribute('href');
+        donateLink.setAttribute('role', 'link');
+        donateLink.setAttribute('aria-disabled', 'true');
+        donateLabel.textContent = 'Correct amount to continue';
+      } else {
+        donateLink.removeAttribute('role');
+        donateLink.removeAttribute('aria-disabled');
+        applyAmount(amount);
+      }
     };
 
     amountGroup.addEventListener('change', (e) => {
@@ -362,9 +379,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (customInput) {
       customInput.addEventListener('input', sync);
-      donateLink.addEventListener('click', (e) => {
-        if (customInput.getAttribute('aria-invalid') === 'true') e.preventDefault();
-      });
+      const blockDisabledActivation = (e) => {
+        if (donateLink.getAttribute('aria-disabled') === 'true') e.preventDefault();
+      };
+      donateLink.addEventListener('click', blockDisabledActivation);
+      donateLink.addEventListener('auxclick', blockDisabledActivation);
       // Enter confirms, like a form would
       customInput.addEventListener('keydown', (e) => {
         if (e.key !== 'Enter') return;
