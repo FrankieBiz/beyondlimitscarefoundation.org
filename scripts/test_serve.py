@@ -40,29 +40,50 @@ class CliTest(unittest.TestCase):
 
 class PrivatePathTest(unittest.TestCase):
     def test_only_public_site_paths_are_served(self):
-        with TemporaryDirectory() as workspace, patch.object(serve, 'WORKSPACE_DIR', workspace):
-            root = Path(workspace)
-            for name in ('index.html', 'donate.html', 'css/theme.css', '.git/HEAD',
+        with TemporaryDirectory(dir='/tmp') as workspace:
+            root = Path(workspace) / 'site'
+            outside_file = root.parent / 'outside.css'
+            outside_file.write_text('Test fixture', encoding='utf-8')
+            for name in ('index.html', 'donate.html', 'CNAME', 'robots.txt', 'sitemap.xml',
+                         'favicon.ico', 'css/theme.css', 'Images/logo.PNG', '.git/HEAD', '.GIT/HEAD',
                          '.agents/HANDOFF.md', 'scripts/serve.py', 'node_modules/test.js',
-                         'css/.hidden', '.well-known/security.txt'):
+                         'css/.hidden.css', 'css/notes.txt', 'css/Scripts/private.css',
+                         'css/NODE_MODULES/private.css', '.well-known/security.txt', 'agents.txt',
+                         'private-assets/app.js'):
                 path = root / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text('Test fixture', encoding='utf-8')
             (root / 'css' / 'alias.css').symlink_to(root / '.git' / 'HEAD')
-            with HTTPServer(('127.0.0.1', 0), serve.CleanURLHandler) as server:
+            (root / 'css' / 'outside.css').symlink_to(outside_file)
+            (root / 'css' / 'index.html').symlink_to(root / 'index.html')
+            (root / 'js').symlink_to(root / 'private-assets', target_is_directory=True)
+            (root / 'Images' / 'index.html').symlink_to(root / 'index.html')
+            # The CLI test covers flag parsing. Exercise the real handler on the LAN bind.
+            with patch.object(serve, 'WORKSPACE_DIR', root), \
+                 HTTPServer(('0.0.0.0', 0), serve.CleanURLHandler) as server:
                 thread = Thread(target=server.serve_forever)
                 thread.start()
                 try:
-                    for path in ('/', '/donate', '/css/theme.css', '/.well-known/security.txt'):
+                    for path in ('/', '/donate', '/donate.html?ref=test', '/css/theme.css',
+                                 '/Images/logo.PNG', '/CNAME', '/robots.txt', '/sitemap.xml', '/favicon.ico'):
                         with self.subTest(path=path):
                             self.assertEqual(self.status(server.server_port, 'GET', path), 200)
-                    for path in ('/.git/', '/.git/HEAD', '/.agents/', '/.agents/HANDOFF.md',
+                    for path in ('/.git/', '/.git/HEAD', '/.GIT/HEAD', '/.agents/', '/.agents/HANDOFF.md',
                                  '/scripts/', '/scripts/serve.py', '/node_modules/',
-                                 '/node_modules/test.js', '/%2egit/HEAD', '/css/.hidden',
-                                 '/css/alias.css'):
+                                 '/node_modules/test.js', '/%2eGIT/HEAD', '/css/.hidden.css',
+                                 '/css/alias.css', '/css/outside.css', '/js/app.js',
+                                 '/css/notes.txt', '/css/Scripts/private.css',
+                                 '/css/NODE_MODULES/private.css', '/css/', '/Images/', '/Images/index.html',
+                                 '/.well-known/security.txt', '/agents.txt'):
                         with self.subTest(path=path):
                             self.assertIn(self.status(server.server_port, 'GET', path), (403, 404))
                     self.assertIn(self.status(server.server_port, 'HEAD', '/.git/HEAD'), (403, 404))
+                    (root / 'index.html').unlink()
+                    (root / 'index.html').symlink_to(root / 'donate.html')
+                    for method in ('GET', 'HEAD'):
+                        for path in ('/', '/index.html'):
+                            with self.subTest(method=method, path=path):
+                                self.assertIn(self.status(server.server_port, method, path), (403, 404))
                 finally:
                     server.shutdown()
                     thread.join()

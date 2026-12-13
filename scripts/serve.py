@@ -4,45 +4,61 @@ Beyond Limits Care Foundation — Clean Local Development Server
 Supports extensionless clean URLs (/about -> about.html), MIME types, and graceful shutdown.
 """
 
-import os
-import sys
 import argparse
 from http.server import HTTPServer, SimpleHTTPRequestHandler
+import os
+from pathlib import Path
+import re
+import sys
+from urllib.parse import unquote
 
-WORKSPACE_DIR = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
-PUBLIC_FILES = {
-    '.', 'about.html', 'contact.html', 'donate.html', 'financials.html', 'index.html',
-    'privacy.html', 'programs.html', 'terms.html', 'agents.txt', 'favicon.ico',
-    'robots.txt', 'sitemap.xml', os.path.join('.well-known', 'security.txt'),
+WORKSPACE_DIR = Path(__file__).resolve().parent.parent
+PUBLIC_FILES = {'favicon.ico', 'robots.txt', 'sitemap.xml', 'cname'}
+ASSET_SUFFIXES = {
+    'css': {'.css'},
+    'js': {'.js'},
+    'images': {'.avif', '.gif', '.ico', '.jpeg', '.jpg', '.png', '.svg', '.webp'},
 }
-PUBLIC_DIRECTORIES = {'css', 'images', 'js'}
+PATH_SEGMENT = re.compile(r'[a-zA-Z0-9][a-zA-Z0-9_.-]*')
 
 
 class CleanURLHandler(SimpleHTTPRequestHandler):
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, directory=WORKSPACE_DIR, **kwargs)
+    # Resolve the homepage ourselves, then let the base handler send only that checked file.
+    index_pages = ()
 
     def translate_path(self, path):
-        # Strip query parameters and hash fragments
-        clean_path = path.split('?', 1)[0].split('#', 1)[0]
-        fs_path = super().translate_path(clean_path)
+        clean_path = unquote(path.partition('?')[0]).strip('/')
+        parts = (clean_path or 'index.html').split('/')
+        if not all(PATH_SEGMENT.fullmatch(part) for part in parts):
+            return None
 
-        # If clean path does not exist, check if an equivalent .html file exists
-        if not os.path.exists(fs_path) and os.path.isfile(fs_path + '.html'):
-            return fs_path + '.html'
+        filename = parts[-1].casefold()
+        suffix = Path(filename).suffix
+        if len(parts) == 1:
+            if filename not in PUBLIC_FILES and suffix != '.html':
+                if suffix:
+                    return None
+                parts[0] += '.html'
+        elif len(parts) != 2 or suffix not in ASSET_SUFFIXES.get(parts[0].casefold(), ()):
+            return None
 
-        return fs_path
+        return os.path.join(WORKSPACE_DIR, *parts)
 
     def send_head(self):
-        # Check the normalized, decoded path before SimpleHTTPRequestHandler opens it.
-        fs_path = os.path.normpath(self.translate_path(self.path))
-        relative_path = os.path.relpath(fs_path, WORKSPACE_DIR)
-        parts = relative_path.split(os.sep)
-        public_asset = parts[0] in PUBLIC_DIRECTORIES and not any(
-            part.startswith('.') or part in {'scripts', 'node_modules'} for part in parts
-        )
-        if (relative_path not in PUBLIC_FILES and not public_asset) or os.path.realpath(fs_path) != fs_path:
+        fs_path = self.translate_path(self.path)
+        if fs_path is None:
             self.send_error(403, 'Only public site files are available')
+            return None
+
+        candidate = Path(fs_path)
+        resolved = Path(os.path.realpath(fs_path))
+        if not resolved.is_relative_to(WORKSPACE_DIR) or resolved != candidate or any(
+            part.is_symlink() for part in (candidate, candidate.parent)
+        ):
+            self.send_error(403, 'Only public site files are available')
+            return None
+        if not resolved.is_file():
+            self.send_error(404, 'File not found')
             return None
         return super().send_head()
 
