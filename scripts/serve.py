@@ -9,7 +9,13 @@ import sys
 import argparse
 from http.server import HTTPServer, SimpleHTTPRequestHandler
 
-WORKSPACE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+WORKSPACE_DIR = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+PUBLIC_FILES = {
+    '.', 'about.html', 'contact.html', 'donate.html', 'financials.html', 'index.html',
+    'privacy.html', 'programs.html', 'terms.html', 'agents.txt', 'favicon.ico',
+    'robots.txt', 'sitemap.xml', os.path.join('.well-known', 'security.txt'),
+}
+PUBLIC_DIRECTORIES = {'css', 'images', 'js'}
 
 
 class CleanURLHandler(SimpleHTTPRequestHandler):
@@ -26,6 +32,19 @@ class CleanURLHandler(SimpleHTTPRequestHandler):
             return fs_path + '.html'
 
         return fs_path
+
+    def send_head(self):
+        # Check the normalized, decoded path before SimpleHTTPRequestHandler opens it.
+        fs_path = os.path.normpath(self.translate_path(self.path))
+        relative_path = os.path.relpath(fs_path, WORKSPACE_DIR)
+        parts = relative_path.split(os.sep)
+        public_asset = parts[0] in PUBLIC_DIRECTORIES and not any(
+            part.startswith('.') or part in {'scripts', 'node_modules'} for part in parts
+        )
+        if (relative_path not in PUBLIC_FILES and not public_asset) or os.path.realpath(fs_path) != fs_path:
+            self.send_error(403, 'Only public site files are available')
+            return None
+        return super().send_head()
 
     def list_directory(self, path):
         self.send_error(403, 'Directory listings are disabled')
