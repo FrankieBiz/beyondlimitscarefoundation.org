@@ -27,13 +27,19 @@ class CleanURLHandler(SimpleHTTPRequestHandler):
 
         return fs_path
 
+    def list_directory(self, path):
+        self.send_error(403, 'Directory listings are disabled')
+        return None
 
-def run(port=8080):
-    server_address = ('', port)
+
+def run(port=8080, lan=False):
+    host = '0.0.0.0' if lan else '127.0.0.1'
+    server_address = (host, port)
     httpd = HTTPServer(server_address, CleanURLHandler)
     print(f"\n🚀 Beyond Limits Care Foundation local server running at:")
-    print(f"   ➜ Local:   http://localhost:{port}/")
-    print(f"   ➜ Network: http://127.0.0.1:{port}/\n")
+    print(f"   ➜ Local:   http://127.0.0.1:{port}/\n")
+    if lan:
+        print("   ➜ LAN access enabled on all IPv4 interfaces.\n")
     print("Press Ctrl+C to stop the server.\n")
     sys.stdout.flush()
     try:
@@ -46,5 +52,6 @@ def run(port=8080):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description='Run local dev server with clean URLs')
     parser.add_argument('--port', '-p', type=int, default=8080, help='Port to bind (default: 8080)')
+    parser.add_argument('--lan', action='store_true', help='Listen on all IPv4 interfaces')
     args = parser.parse_args()
-    run(args.port)
+    run(args.port, lan=args.lan)
