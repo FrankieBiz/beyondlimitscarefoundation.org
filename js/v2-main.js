@@ -312,7 +312,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // "$1,250.5" -> 1250.5; anything that is not a plain dollar figure of at least $1 -> null
     const parseAmount = (raw) => {
-      const clean = raw.replace(/[\s$,]/g, '');
+      if (!/^\$?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/.test(raw)) return null;
+      const clean = raw.replace(/[$,]/g, '');
       if (!/^\d{1,7}(\.\d{1,2})?$/.test(clean)) return null;
       const n = Number(clean);
       return n >= 1 ? n : null;
@@ -348,7 +349,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
       if (customInput) customInput.setAttribute('aria-invalid', String(invalid));
       if (customError) customError.hidden = !invalid;
-      applyAmount(amount);
+      if (!invalid) applyAmount(amount);
     };
 
     amountGroup.addEventListener('change', (e) => {
@@ -361,12 +362,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (customInput) {
       customInput.addEventListener('input', sync);
+      donateLink.addEventListener('click', (e) => {
+        if (customInput.getAttribute('aria-invalid') === 'true') e.preventDefault();
+      });
       // Enter confirms, like a form would
       customInput.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' && parseAmount(customInput.value.trim()) !== null) {
-          e.preventDefault();
-          donateLink.click();
-        }
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        if (parseAmount(customInput.value.trim()) !== null) donateLink.click();
       });
     }
 
