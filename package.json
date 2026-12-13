@@ -1,0 +1,13 @@
+{
+  "name": "beyondlimits-web",
+  "version": "2.0.0",
+  "description": "Beyond Limits Care Foundation website",
+  "private": true,
+  "scripts": {
+    "start": "python3 scripts/serve.py --port 8080",
+    "dev": "python3 scripts/serve.py --port 8080",
+    "serve": "python3 scripts/serve.py --port 8080",
+    "verify": "python3 scripts/verify_site.py",
+    "test": "python3 scripts/verify_site.py"
+  }
+}
