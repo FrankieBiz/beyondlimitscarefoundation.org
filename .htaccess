@@ -1,0 +1,186 @@
+# ===========================================================================
+#  Beyond Limits Care Foundation — Apache Configuration for DreamHost
+#  Replaces all Node.js/Express security middleware with Apache equivalents
+# ===========================================================================
+
+# ---------------------------------------------------------------------------
+#  1. CANONICAL URLS AND PRIVATE PATHS
+# ---------------------------------------------------------------------------
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+
+  # Deny every hidden path segment, including descendants of .well-known.
+  # The public .well-known directory remains available for site verification.
+  RewriteRule "(^|/)\.(?!well-known(?:/|$))" - [F,END]
+  RewriteRule ^(?:scripts|node_modules)(?:/|$) - [F,END,NC]
+
+  # ---------------------------------------------------------------------------
+  #  2. CLEAN URLs — /about serves about.html, redirect about.html → /about
+  # ---------------------------------------------------------------------------
+
+  # Redirect only client requests; DirectoryIndex and internal rewrites must
+  # not redirect back to themselves. Keep query strings on every redirect.
+  RewriteCond %{THE_REQUEST} "\s/+index(?:\.html)?/?(?:[?\s])" [NC]
+  RewriteRule ^index(?:\.html)?/?$ https://beyondlimitscarefoundation.org/ [R=301,END,NC]
+
+  RewriteCond %{THE_REQUEST} "\s/+[^?\s]+\.html(?:[?\s])" [NC]
+  RewriteCond %{REQUEST_FILENAME} -f
+  RewriteRule ^([A-Za-z0-9_-]+)\.html$ https://beyondlimitscarefoundation.org/$1 [R=301,END]
+
+  RewriteRule ^(about|programs|donate|financials|contact|privacy|terms)/+$ https://beyondlimitscarefoundation.org/$1 [R=301,END]
+
+  # Use a fixed host so untrusted Host headers cannot shape redirects.
+  RewriteCond %{HTTPS} !=on [OR]
+  RewriteCond %{HTTP_HOST} !^beyondlimitscarefoundation\.org$ [NC]
+  RewriteRule ^ https://beyondlimitscarefoundation.org%{REQUEST_URI} [R=301,END]
+
+  # Serve clean URLs by appending .html internally
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteCond %{REQUEST_FILENAME} !-d
+  RewriteCond %{REQUEST_FILENAME}.html -f
+  RewriteRule ^([A-Za-z0-9_-]+)$ $1.html [END]
+</IfModule>
+
+# ---------------------------------------------------------------------------
+#  3. SECURITY HEADERS (replaces Helmet middleware)
+# ---------------------------------------------------------------------------
+<IfModule mod_headers.c>
+  # Content Security Policy
+  Header always set Content-Security-Policy "\
+default-src 'self'; \
+script-src 'self' https://www.googletagmanager.com https://www.google-analytics.com; \
+style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; \
+font-src 'self' https://fonts.gstatic.com; \
+img-src 'self' data: https://www.google-analytics.com; \
+connect-src 'self' https://www.google-analytics.com https://analytics.google.com https://formspree.io; \
+frame-src 'none'; \
+frame-ancestors 'none'; \
+object-src 'none'; \
+base-uri 'self'; \
+form-action 'self' https://formspree.io; \
+upgrade-insecure-requests"
+
+  # Strict Transport Security — 2 years, preload-ready
+  Header always set Strict-Transport-Security "max-age=63072000; includeSubDomains; preload"
+
+  # Prevent MIME type sniffing
+  Header always set X-Content-Type-Options "nosniff"
+
+  # Block clickjacking
+  Header always set X-Frame-Options "DENY"
+
+  # XSS protection (legacy browsers)
+  Header always set X-XSS-Protection "1; mode=block"
+
+  # Referrer policy
+  Header always set Referrer-Policy "strict-origin-when-cross-origin"
+
+  # Permissions policy — disable unnecessary browser features
+  Header always set Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=(), magnetometer=(), gyroscope=(), accelerometer=()"
+
+  # Prevent Adobe cross-domain requests
+  Header always set X-Permitted-Cross-Domain-Policies "none"
+
+  # Remove server identity headers (if Apache allows it)
+  Header unset X-Powered-By
+  Header unset Server
+</IfModule>
+
+# ---------------------------------------------------------------------------
+#  4. BLOCK SENSITIVE FILE ACCESS (replaces Express middleware)
+# ---------------------------------------------------------------------------
+
+# Defense in depth for hidden filenames even when mod_rewrite is unavailable.
+<FilesMatch "^\.">
+  Require all denied
+</FilesMatch>
+
+# Block common vulnerability scan targets
+<FilesMatch "(?i)(\.(env|pem|key|sql|bak|backup|yml|yaml|ini|log|conf|config|sh|bash)$|~$)">
+  <IfModule mod_authz_core.c>
+    Require all denied
+  </IfModule>
+  <IfModule !mod_authz_core.c>
+    Order allow,deny
+    Deny from all
+  </IfModule>
+</FilesMatch>
+
+# Block access to specific dangerous files
+<FilesMatch "(?i)^(wp-config|wp-login|phpinfo|database|Thumbs\.db|AGENTS\.md$|CLAUDE\.md$|ORCHESTRATION\.md$|package(?:-lock)?\.json$)">
+  <IfModule mod_authz_core.c>
+    Require all denied
+  </IfModule>
+</FilesMatch>
+
+# ---------------------------------------------------------------------------
+#  5. BLOCK VULNERABILITY SCANNERS BY USER-AGENT
+# ---------------------------------------------------------------------------
+<IfModule mod_rewrite.c>
+  RewriteCond %{HTTP_USER_AGENT} (sqlmap|nikto|nmap|masscan|nessus|metasploit|burp|acunetix|openvas|qualys|dirbuster|gobuster|wfuzz|havij|sqlninja|shodan|censys|zoomeye) [NC,OR]
+  RewriteCond %{HTTP_USER_AGENT} (scanner|exploit|botnet|portscan) [NC]
+  RewriteRule .* - [F,L]
+</IfModule>
+
+# ---------------------------------------------------------------------------
+#  6. PREVENT DIRECTORY LISTING
+# ---------------------------------------------------------------------------
+Options -Indexes -MultiViews
+DirectoryIndex index.html
+
+# ---------------------------------------------------------------------------
+#  7. COMPRESSION (replaces Express compression middleware)
+# ---------------------------------------------------------------------------
+<IfModule mod_deflate.c>
+  AddOutputFilterByType DEFLATE text/html text/css text/javascript
+  AddOutputFilterByType DEFLATE application/javascript application/json
+  AddOutputFilterByType DEFLATE image/svg+xml application/xml text/xml
+</IfModule>
+
+# ---------------------------------------------------------------------------
+#  8. BROWSER CACHING
+# ---------------------------------------------------------------------------
+<IfModule mod_expires.c>
+  ExpiresActive On
+
+  # HTML must revalidate; asset filenames are stable rather than content hashed.
+  ExpiresByType text/html "access plus 0 seconds"
+
+  # CSS & JS — medium cache
+  ExpiresByType text/css "access plus 1 week"
+  ExpiresByType text/javascript "access plus 1 week"
+  ExpiresByType application/javascript "access plus 1 week"
+
+  # Images — long cache
+  ExpiresByType image/jpeg "access plus 1 month"
+  ExpiresByType image/png "access plus 1 month"
+  ExpiresByType image/svg+xml "access plus 1 month"
+  ExpiresByType image/webp "access plus 1 month"
+  ExpiresByType image/avif "access plus 1 month"
+  ExpiresByType image/x-icon "access plus 1 month"
+  ExpiresByType image/vnd.microsoft.icon "access plus 1 month"
+
+  # Fonts — long cache
+  ExpiresByType font/woff2 "access plus 1 year"
+  ExpiresByType application/font-woff2 "access plus 1 year"
+</IfModule>
+
+<IfModule mod_headers.c>
+  <FilesMatch "\.html$">
+    Header set Cache-Control "no-cache, max-age=0, must-revalidate"
+  </FilesMatch>
+  <FilesMatch "\.(css|js)$">
+    Header set Cache-Control "public, max-age=604800"
+  </FilesMatch>
+  <FilesMatch "\.(jpe?g|png|gif|svg|webp|avif|ico)$">
+    Header set Cache-Control "public, max-age=2592000"
+  </FilesMatch>
+  <FilesMatch "\.(woff2?|ttf|otf)$">
+    Header set Cache-Control "public, max-age=31536000"
+  </FilesMatch>
+</IfModule>
+
+# ---------------------------------------------------------------------------
+#  9. CUSTOM ERROR PAGES
+# ---------------------------------------------------------------------------
+ErrorDocument 404 /index.html
