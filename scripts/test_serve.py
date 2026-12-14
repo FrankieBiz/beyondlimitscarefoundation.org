@@ -44,7 +44,8 @@ class PrivatePathTest(unittest.TestCase):
             root = Path(workspace) / 'site'
             outside_file = root.parent / 'outside.css'
             outside_file.write_text('Test fixture', encoding='utf-8')
-            for name in ('index.html', 'donate.html', 'CNAME', 'robots.txt', 'sitemap.xml',
+            for name in ('index.html', 'donate.html', 'draft.html', 'draft-review.html',
+                         'CNAME', 'robots.txt', 'sitemap.xml',
                          'favicon.ico', 'css/theme.css', 'Images/logo.PNG', '.git/HEAD', '.GIT/HEAD',
                          '.agents/HANDOFF.md', 'scripts/serve.py', 'node_modules/test.js',
                          'css/.hidden.css', 'css/notes.txt', 'css/Scripts/private.css',
@@ -77,7 +78,13 @@ class PrivatePathTest(unittest.TestCase):
                                  '/.well-known/security.txt', '/agents.txt'):
                         with self.subTest(path=path):
                             self.assertIn(self.status(server.server_port, 'GET', path), (403, 404))
-                    self.assertIn(self.status(server.server_port, 'HEAD', '/.git/HEAD'), (403, 404))
+                    for method in ('GET', 'HEAD'):
+                        for path in ('/css/../donate.html', '/css/%2e%2e/donate.html',
+                                     '/css//theme.css', '//donate.html', '/donate.html//',
+                                     '/.git/HEAD', '/.git/HEAD/', '/.agents/HANDOFF.md?download=1',
+                                     '/draft.html', '/draft', '/draft-review.html', '/draft-review'):
+                            with self.subTest(method=method, path=path):
+                                self.assertEqual(self.status(server.server_port, method, path), 403)
                     (root / 'index.html').unlink()
                     (root / 'index.html').symlink_to(root / 'donate.html')
                     for method in ('GET', 'HEAD'):

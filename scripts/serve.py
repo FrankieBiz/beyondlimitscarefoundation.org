@@ -13,6 +13,10 @@ import sys
 from urllib.parse import unquote
 
 WORKSPACE_DIR = Path(__file__).resolve().parent.parent
+PUBLIC_PAGES = {
+    'index.html', 'about.html', 'programs.html', 'donate.html',
+    'financials.html', 'contact.html', 'privacy.html', 'terms.html',
+}
 PUBLIC_FILES = {'favicon.ico', 'robots.txt', 'sitemap.xml', 'cname'}
 ASSET_SUFFIXES = {
     'css': {'.css'},
@@ -27,25 +31,30 @@ class CleanURLHandler(SimpleHTTPRequestHandler):
     index_pages = ()
 
     def translate_path(self, path):
-        clean_path = unquote(path.partition('?')[0]).strip('/')
-        parts = (clean_path or 'index.html').split('/')
+        clean_path = unquote(path.partition('?')[0])
+        if '//' in clean_path:
+            return None
+        parts = (clean_path.strip('/') or 'index.html').split('/')
         if not all(PATH_SEGMENT.fullmatch(part) for part in parts):
             return None
 
         filename = parts[-1].casefold()
         suffix = Path(filename).suffix
         if len(parts) == 1:
-            if filename not in PUBLIC_FILES and suffix != '.html':
-                if suffix:
-                    return None
+            if filename not in PUBLIC_FILES and not suffix:
+                filename += '.html'
                 parts[0] += '.html'
+            if filename not in PUBLIC_PAGES and filename not in PUBLIC_FILES:
+                return None
         elif len(parts) != 2 or suffix not in ASSET_SUFFIXES.get(parts[0].casefold(), ()):
             return None
 
         return os.path.join(WORKSPACE_DIR, *parts)
 
     def send_head(self):
-        fs_path = self.translate_path(self.path)
+        # The HTTP handler collapses leading slashes in self.path.
+        request_target = self.requestline.split()[1]
+        fs_path = self.translate_path(request_target)
         if fs_path is None:
             self.send_error(403, 'Only public site files are available')
             return None
