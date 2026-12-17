@@ -1,0 +1,79 @@
+name: Deploy site to DreamHost
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dreamhost-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out the selected main commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python for the site verifier
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Verify the site
+        run: |
+          python -m pip install --only-binary=:all: Pillow==12.3.0
+          npm run verify
+
+      - name: Stage public site files
+        id: stage
+        shell: bash
+        run: |
+          # Docker actions share the workspace, so create the temporary folder there.
+          stage_dir=$(mktemp -d .dreamhost-upload.XXXXXX)
+          git archive HEAD -- \
+            index.html about.html programs.html donate.html financials.html contact.html privacy.html terms.html \
+            css js images favicon.ico robots.txt sitemap.xml .htaccess |
+            tar -xf - -C "$stage_dir"
+          printf 'directory=%s\n' "$stage_dir" >> "$GITHUB_OUTPUT"
+
+      - name: Validate deployment settings
+        shell: bash
+        env:
+          SFTP_HOST: ${{ secrets.DREAMHOST_SFTP_HOST }}
+          SFTP_USER: ${{ secrets.DREAMHOST_SFTP_USER }}
+          SFTP_PASSWORD: ${{ secrets.DREAMHOST_SFTP_PASSWORD }}
+          REMOTE_DIR: ${{ secrets.DREAMHOST_REMOTE_DIR }}
+          HOST_KEY: ${{ vars.DREAMHOST_SFTP_HOST_KEY }}
+        run: |
+          # The SFTP action passes the remote directory to lftp's mirror command.
+          if [[ ! "$SFTP_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ||
+                ! "$SFTP_USER" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ ||
+                -z "$SFTP_PASSWORD" ||
+                ! "$REMOTE_DIR" =~ ^/?[a-zA-Z0-9_][a-zA-Z0-9_.-]*(/[a-zA-Z0-9_][a-zA-Z0-9_.-]*)*/?$ ]]; then
+            echo "::error::Set the DreamHost SFTP secrets and use a site directory path relative to the SFTP home or an absolute path."
+            exit 1
+          fi
+          if [[ ! "$HOST_KEY" =~ ^ssh-ed25519[[:blank:]][a-zA-Z0-9+/=]+$ ]]; then
+            echo "::error::Set DREAMHOST_SFTP_HOST_KEY to the DreamHost server's public ED25519 host key (type and key only)."
+            exit 1
+          fi
+
+      - name: Upload to DreamHost via SFTP
+        uses: Black-HOST/deployer@27b5f3171b7d68a60782ab107390e15fb243da7e # v1.3.0
+        with:
+          protocol: sftp
+          server: ${{ secrets.DREAMHOST_SFTP_HOST }}
+          username: ${{ secrets.DREAMHOST_SFTP_USER }}
+          password: ${{ secrets.DREAMHOST_SFTP_PASSWORD }}
+          remote_dir: ${{ secrets.DREAMHOST_REMOTE_DIR }}
+          host_key: ${{ vars.DREAMHOST_SFTP_HOST_KEY }}
+          local_dir: ${{ steps.stage.outputs.directory }}
+          include: .htaccess
+          delete: 'false'
